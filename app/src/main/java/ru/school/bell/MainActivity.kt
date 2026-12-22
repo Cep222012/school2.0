@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
         var day by remember { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
         var draft by remember { mutableStateOf<JSONObject?>(null) }
         var busy by remember { mutableStateOf(false) }
+        var table by remember { mutableStateOf<String?>(null) }
         val scope = rememberCoroutineScope()
         fun changed() { version++; BellWidget.refresh(this) }
         fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -89,6 +90,53 @@ class MainActivity : ComponentActivity() {
                 }.onSuccess { draft = it }.onFailure { toast(it.message ?: "Не удалось распознать") }
                 busy = false
             }
+        }
+        val week = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+        val schedulePhoto = rememberLauncherForActivityResult(GetContent()) { uri: Uri? ->
+            if (uri != null) scope.launch {
+                busy = true
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                        val json = recognize(Base64.encodeToString(bytes, Base64.NO_WRAP), contentResolver.getType(uri) ?: "image/jpeg",
+                            setting("provider", "gemini") == "gemini", setting("url", "https://generativelanguage.googleapis.com/v1beta"),
+                            setting("model", ""), setting("key", ""), "",
+                            "На фото школьное расписание уроков. Ответь только JSON: {\"lessons\":[{\"day\":1,\"number\":1,\"subject\":\"\",\"room\":\"\",\"time\":\"09:00-09:45\"}]}. " +
+                                "day: 1 = понедельник, 7 = воскресенье. Чего нет на фото, оставь пустой строкой, не придумывай.")
+                        val rows = json.getJSONArray("lessons")
+                        (0 until rows.length()).joinToString("\n") {
+                            val l = rows.getJSONObject(it)
+                            "${week[l.getInt("day") - 1]};${l.getInt("number")};${l.optString("subject")};${l.optString("room")};${l.optString("time")}"
+                        }
+                    }
+                }.onSuccess { table = it }.onFailure { toast(it.message ?: "Не удалось распознать") }
+                busy = false
+            }
+        }
+        fun saveTable(text: String) {
+            val rows = text.lines().filter { it.isNotBlank() }.map { line -> line.split(";").map { it.trim() } }
+            val bad = rows.firstOrNull { it.size != 5 || it[0] !in week || it[1].toIntOrNull() !in 1..20 }
+            if (rows.isEmpty() || bad != null) return toast("Проверьте строку: ${bad?.joinToString(";") ?: "список пуст"}")
+            store.update { p ->
+                val rooms = p.optJSONObject("rooms") ?: JSONObject()
+                val bellRows = p.getString("bells").lines().toMutableList()
+                rows.groupBy { week.indexOf(it[0]) + 1 }.forEach { (d, list) ->
+                    val lines = MutableList(20) { "" }
+                    for (i in 0 until 20) rooms.remove("$d-$i")
+                    list.forEach { r ->
+                        val i = r[1].toInt() - 1
+                        lines[i] = r[2]
+                        rooms.put("$d-$i", r[3])
+                        if (Regex("\\d{1,2}:\\d{2}\\s*[-–]\\s*\\d{1,2}:\\d{2}").matches(r[4])) {
+                            while (bellRows.size <= i) bellRows.add("")
+                            bellRows[i] = r[4].split('-', '–').joinToString("-") { it.trim().padStart(5, '0') }
+                        }
+                    }
+                    p.getJSONObject("days").put("$d", lines.joinToString("\n").trimEnd('\n'))
+                }
+                p.put("rooms", rooms).put("bells", bellRows.joinToString("\n"))
+            }
+            table = null; changed()
         }
         val export = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
             if (uri != null) contentResolver.openOutputStream(uri)!!.use { it.write(store.active().toString().toByteArray()) }
@@ -154,6 +202,9 @@ class MainActivity : ComponentActivity() {
                                             Box(contentAlignment = Alignment.Center) { Text(d) }
                                         }
                                     }
+                                }
+                                FilledTonalButton({ schedulePhoto.launch("image/*") }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), enabled = !busy) {
+                                    Text(if (busy) "Распознаю…" else "Расписание по фото")
                                 }
                                 bells.forEachIndexed { i, time ->
                                     val name = shown.getOrNull(i).orEmpty()
@@ -242,6 +293,16 @@ class MainActivity : ComponentActivity() {
                     day = onDay; adding = false; changed()
                 }, Modifier.fillMaxWidth(), enabled = n != null && name.isNotBlank() && valid) { Text("Добавить") }
             }
+        }
+        table?.let { text ->
+            AlertDialog(onDismissRequest = {},
+                title = { Text("Проверьте расписание") },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("День;номер;предмет;кабинет;время. Дни из этого списка будут заменены, время уроков общее для всей недели.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(text, { table = it }, Modifier.fillMaxWidth(), minLines = 8)
+                } },
+                confirmButton = { TextButton({ saveTable(text) }) { Text("Сохранить") } },
+                dismissButton = { TextButton({ table = null }) { Text("Отмена") } })
         }
         edit?.let { i ->
             var text by remember(i) { mutableStateOf(subjects.getOrNull(i).orEmpty()) }

@@ -9,9 +9,9 @@ import java.util.concurrent.TimeUnit
 private val http = OkHttpClient.Builder().readTimeout(90, TimeUnit.SECONDS).build()
 
 /** Вызывать вне главного потока. Возвращает {subject, date, task}. */
-fun recognize(image: String, mime: String, gemini: Boolean, url: String, model: String, key: String, subjects: String): JSONObject {
-    val prompt = "Распознай домашнее задание на фото. Сегодня ${java.time.LocalDate.now()}. Предметы: $subjects. " +
-        "Ответь только JSON с полями subject, date (ГГГГ-ММ-ДД или пусто), task."
+fun recognize(image: String, mime: String, gemini: Boolean, url: String, model: String, key: String, subjects: String, task: String? = null): JSONObject {
+    val prompt = task ?: ("Распознай домашнее задание на фото. Сегодня ${java.time.LocalDate.now()}. Предметы: $subjects. " +
+        "Ответь только JSON с полями subject, date (ГГГГ-ММ-ДД или пусто), task.")
     val body: JSONObject
     val request = Request.Builder()
     if (gemini) {
