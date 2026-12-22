@@ -2,6 +2,10 @@ package ru.school.bell
 
 import android.content.Intent
 import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.interaction.*
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -21,6 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -46,6 +51,14 @@ class MainActivity : ComponentActivity() {
     fun Field(label: String, value: String, lines: Int = 1, save: (String) -> Unit) {
         var text by remember { mutableStateOf(value) }
         OutlinedTextField(text, { text = it; save(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, minLines = lines, shape = RoundedCornerShape(14.dp))
+    }
+
+    @Composable
+    fun Modifier.bounce(onClick: () -> Unit): Modifier {
+        val source = remember { MutableInteractionSource() }
+        val pressed by source.collectIsPressedAsState()
+        val size by animateFloatAsState(if (pressed) 0.95f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "press")
+        return scale(size).clickable(source, null, onClick = onClick)
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -86,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
 
         var edit by remember { mutableStateOf<Int?>(null) }
+        var adding by remember { mutableStateOf(false) }
         val profiles = remember(version) { store.all() }
         val profile = remember(version) { store.active() }
         val subjects = profile.getJSONObject("days").optString("$day").lines()
@@ -107,10 +121,14 @@ class MainActivity : ComponentActivity() {
                 }
             },
             floatingActionButton = {
-                if (tab == 1) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AnimatedContent(tab, transitionSpec = { scaleIn(spring(Spring.DampingRatioMediumBouncy)) togetherWith scaleOut() }, label = "fab") { shown ->
+                if (shown == 0) FloatingActionButton({ adding = true }, shape = CircleShape, containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary) { Icon(Icons.Filled.Add, "Добавить расписание") }
+                if (shown == 1) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SmallFloatingActionButton({ draft = JSONObject() }, shape = CircleShape) { Icon(Icons.Filled.Add, "Добавить вручную") }
                     ExtendedFloatingActionButton({ if (!busy) photo.launch("image/*") }, containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary) { Text(if (busy) "Распознаю…" else "ДЗ по фото") }
+                }
                 }
             }
         ) { pad ->
@@ -120,9 +138,14 @@ class MainActivity : ComponentActivity() {
                         { Text(profiles.getJSONObject(i).getString("name")) }, Modifier.padding(end = 8.dp), shape = CircleShape)
                     TextButton({ store.add(store.blank("Профиль ${profiles.length() + 1}")); changed() }) { Text("+ Профиль") }
                 }
-                key(store.index, tab) {
+                AnimatedContent(Triple(store.index, tab, if (tab == 0) day else 0), label = "screen", transitionSpec = {
+                    val way = if (targetState.second * 10 + targetState.third >= initialState.second * 10 + initialState.third) 1 else -1
+                    val move = spring<androidx.compose.ui.unit.IntOffset>(0.85f, 380f)
+                    (slideInHorizontally(move) { it * way } + fadeIn()) togetherWith (slideOutHorizontally(move) { -it * way / 3 } + fadeOut())
+                }) { (_, shownTab, shownDay) ->
+                    val shown = profile.getJSONObject("days").optString("$shownDay").lines()
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        when (tab) {
+                        when (shownTab) {
                             0 -> {
                                 Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { i, d ->
@@ -133,8 +156,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 bells.forEachIndexed { i, time ->
-                                    val name = subjects.getOrNull(i).orEmpty()
-                                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).clickable { edit = i }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    val name = shown.getOrNull(i).orEmpty()
+                                    Row(Modifier.fillMaxWidth().bounce { edit = i }.background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(48.dp).background(Color(avatars[i % avatars.size]), CircleShape), contentAlignment = Alignment.Center) {
                                             Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Bold)
@@ -147,6 +170,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     HorizontalDivider(Modifier.padding(start = 78.dp), thickness = 0.5.dp)
                                 }
+                                Spacer(Modifier.height(96.dp))
                             }
                             1 -> {
                                 val hw = profile.getJSONArray("hw")
@@ -182,6 +206,38 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+        }
+        if (adding) ModalBottomSheet(onDismissRequest = { adding = false }) {
+            var onDay by remember { mutableIntStateOf(day) }
+            var number by remember { mutableStateOf("1") }
+            var name by remember { mutableStateOf("") }
+            var time by remember { mutableStateOf(bells.firstOrNull().orEmpty()) }
+            val n = number.toIntOrNull()?.takeIf { it in 1..20 }
+            Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Новый урок", style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { i, label ->
+                        FilterChip(onDay == i + 1, { onDay = i + 1 }, { Text(label) }, Modifier.padding(end = 6.dp), shape = CircleShape)
+                    }
+                }
+                OutlinedTextField(number, { number = it; time = bells.getOrNull((it.toIntOrNull() ?: 0) - 1).orEmpty() }, Modifier.fillMaxWidth(), label = { Text("Номер урока") }, singleLine = true)
+                OutlinedTextField(name, { name = it.replace("\n", " ") }, Modifier.fillMaxWidth(), label = { Text("Предмет") }, singleLine = true)
+                OutlinedTextField(time, { time = it }, Modifier.fillMaxWidth(), label = { Text("Время, ЧЧ:ММ-ЧЧ:ММ (для всех дней)") }, singleLine = true)
+                val valid = Regex("([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d").matches(time.trim())
+                Button({
+                    store.update { p ->
+                        val lines = p.getJSONObject("days").optString("$onDay").lines().toMutableList()
+                        while (lines.size < n!!) lines.add("")
+                        lines[n - 1] = name.trim()
+                        p.getJSONObject("days").put("$onDay", lines.joinToString("\n"))
+                        val rows = p.getString("bells").lines().toMutableList()
+                        while (rows.size < n) rows.add("")
+                        rows[n - 1] = time.trim()
+                        p.put("bells", rows.joinToString("\n"))
+                    }
+                    day = onDay; adding = false; changed()
+                }, Modifier.fillMaxWidth(), enabled = n != null && name.isNotBlank() && valid) { Text("Добавить") }
             }
         }
         edit?.let { i ->
