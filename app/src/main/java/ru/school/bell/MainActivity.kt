@@ -1,6 +1,15 @@
 package ru.school.bell
 
 import android.content.Intent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontWeight
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -9,10 +18,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,16 +32,23 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = Store(this)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App(store) } } }
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val colors = if (dark) darkColorScheme(primary = Color(0xFF6FCFC0), onPrimary = Color(0xFF00382F), background = Color(0xFF121A1C), surface = Color(0xFF1A2427), surfaceVariant = Color(0xFF233033), secondaryContainer = Color(0xFF24504A))
+                else lightColorScheme(primary = Color(0xFF2F7F76), background = Color(0xFFF4F7F6), surface = Color.White, surfaceVariant = Color(0xFFE6F1EE), secondaryContainer = Color(0xFFCDE8E2))
+            window.statusBarColor = (if (dark) Color(0xFF1A2427) else Color(0xFF276B63)).toArgb()
+            MaterialTheme(colorScheme = colors) { App(store) }
+        }
     }
     override fun onResume() { super.onResume(); BellWidget.refresh(this) }
 
     @Composable
     fun Field(label: String, value: String, lines: Int = 1, save: (String) -> Unit) {
         var text by remember { mutableStateOf(value) }
-        OutlinedTextField(text, { text = it; save(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, minLines = lines)
+        OutlinedTextField(text, { text = it; save(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, minLines = lines, shape = RoundedCornerShape(14.dp))
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     fun App(store: Store) {
         var version by remember { mutableIntStateOf(0) }
@@ -71,50 +85,118 @@ class MainActivity : ComponentActivity() {
                 .onSuccess { changed() }.onFailure { toast("Это не файл профиля") }
         }
 
+        var edit by remember { mutableStateOf<Int?>(null) }
         val profiles = remember(version) { store.all() }
         val profile = remember(version) { store.active() }
-        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                for (i in 0 until profiles.length()) FilterChip(i == store.index, { store.prefs.edit().putInt("active", i).apply(); changed() },
-                    { Text(profiles.getJSONObject(i).getString("name")) }, Modifier.padding(end = 8.dp))
-                TextButton({ store.add(store.blank("Профиль ${profiles.length() + 1}")); changed() }) { Text("Добавить") }
+        val subjects = profile.getJSONObject("days").optString("$day").lines()
+        val bells = profile.getString("bells").lines()
+        val dark = isSystemInDarkTheme()
+        val bar = if (dark) MaterialTheme.colorScheme.surface else Color(0xFF2F7F76)
+        val avatars = listOf(0xFF4FA89B, 0xFF6C93C7, 0xFF9B86C4, 0xFFD18A8A, 0xFFC9A15A, 0xFF7FAE74)
+
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text(profile.getString("name"), fontWeight = FontWeight.SemiBold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = Color.White))
+            },
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    listOf("Уроки" to Icons.Filled.DateRange, "ДЗ" to Icons.Filled.Create, "Настройки" to Icons.Filled.Settings).forEachIndexed { i, (name, icon) ->
+                        NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(name) })
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (tab == 1) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SmallFloatingActionButton({ draft = JSONObject() }, shape = CircleShape) { Icon(Icons.Filled.Add, "Добавить вручную") }
+                    ExtendedFloatingActionButton({ if (!busy) photo.launch("image/*") }, containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary) { Text(if (busy) "Распознаю…" else "ДЗ по фото") }
+                }
             }
-            TabRow(tab) { listOf("Уроки", "Звонки", "Настройки").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
-            key(store.index, tab, day) {
-                when (tab) {
-                    0 -> {
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { i, d -> FilterChip(day == i + 1, { day = i + 1 }, { Text(d) }, Modifier.padding(end = 4.dp)) }
+        ) { pad ->
+            Column(Modifier.fillMaxSize().padding(pad)) {
+                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    for (i in 0 until profiles.length()) FilterChip(i == store.index, { store.prefs.edit().putInt("active", i).apply(); changed() },
+                        { Text(profiles.getJSONObject(i).getString("name")) }, Modifier.padding(end = 8.dp), shape = CircleShape)
+                    TextButton({ store.add(store.blank("Профиль ${profiles.length() + 1}")); changed() }) { Text("+ Профиль") }
+                }
+                key(store.index, tab) {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        when (tab) {
+                            0 -> {
+                                Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEachIndexed { i, d ->
+                                        Surface(onClick = { day = i + 1 }, shape = CircleShape, modifier = Modifier.size(42.dp),
+                                            color = if (day == i + 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant) {
+                                            Box(contentAlignment = Alignment.Center) { Text(d) }
+                                        }
+                                    }
+                                }
+                                bells.forEachIndexed { i, time ->
+                                    val name = subjects.getOrNull(i).orEmpty()
+                                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).clickable { edit = i }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(48.dp).background(Color(avatars[i % avatars.size]), CircleShape), contentAlignment = Alignment.Center) {
+                                            Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                        Column(Modifier.padding(start = 14.dp)) {
+                                            Text(name.ifBlank { "Свободно" }, fontWeight = FontWeight.SemiBold,
+                                                color = if (name.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
+                                            Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                    }
+                                    HorizontalDivider(Modifier.padding(start = 78.dp), thickness = 0.5.dp)
+                                }
+                            }
+                            1 -> {
+                                val hw = profile.getJSONArray("hw")
+                                if (hw.length() == 0) Text("Заданий пока нет. Добавьте первое по фото или вручную.", Modifier.padding(24.dp))
+                                for (i in 0 until hw.length()) hw.getJSONObject(i).let { h ->
+                                    Surface(Modifier.padding(start = 12.dp, end = 48.dp, top = 8.dp), shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
+                                        color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
+                                        Column(Modifier.padding(start = 14.dp, top = 10.dp, end = 8.dp)) {
+                                            Text(h.optString("subject"), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                            Text(h.optString("task"))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(h.optString("date"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                                                IconButton({ store.update { it.getJSONArray("hw").remove(i) }; changed() }) { Icon(Icons.Filled.Delete, "Удалить", tint = MaterialTheme.colorScheme.outline) }
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(140.dp))
+                            }
+                            else -> Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                var provider by remember { mutableStateOf(setting("provider", "gemini")) }
+                                Field("Название профиля", profile.getString("name")) { v -> store.update { it.put("name", v) }; version++ }
+                                Field("Звонки, ЧЧ:ММ-ЧЧ:ММ", profile.getString("bells"), 4) { v -> store.update { it.put("bells", v) }; changed() }
+                                Row { listOf("gemini", "openai").forEach { p -> FilterChip(provider == p, { provider = p; put("provider", p) }, { Text(p) }, Modifier.padding(end = 8.dp)) } }
+                                Field("Адрес API (openai: …/v1)", setting("url", "https://generativelanguage.googleapis.com/v1beta")) { put("url", it) }
+                                Field("Модель с поддержкой изображений", setting("model", "")) { put("model", it) }
+                                Field("API-ключ", setting("key", "")) { put("key", it) }
+                                Button({ export.launch("profile.json") }, Modifier.fillMaxWidth()) { Text("Экспортировать профиль") }
+                                Button({ import.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Импортировать профиль") }
+                                Text("Для виджета на Huawei: Настройки → Батарея → Запуск приложений → Звонки → управлять вручную, включить всё.")
+                                OutlinedButton({ startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }, Modifier.fillMaxWidth()) { Text("Настройки приложения") }
+                            }
                         }
-                        Field("Предметы: строка = номер урока", profile.getJSONObject("days").optString("$day"), 6) { v -> store.update { it.getJSONObject("days").put("$day", v) }; BellWidget.refresh(this@MainActivity) }
-                        Button({ photo.launch("image/*") }, enabled = !busy) { Text(if (busy) "Распознаю…" else "Добавить ДЗ по фото") }
-                        OutlinedButton({ draft = JSONObject() }) { Text("Добавить ДЗ вручную") }
-                        val hw = profile.getJSONArray("hw")
-                        for (i in 0 until hw.length()) hw.getJSONObject(i).let { h ->
-                            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                                Text("${h.optString("subject")}, ${h.optString("date")}", style = MaterialTheme.typography.titleSmall)
-                                Text(h.optString("task"))
-                                TextButton({ store.update { it.getJSONArray("hw").remove(i) }; changed() }) { Text("Удалить") }
-                            } }
-                        }
-                    }
-                    1 -> {
-                        Field("Название профиля", profile.getString("name")) { v -> store.update { it.put("name", v) } }
-                        Field("Звонки, ЧЧ:ММ-ЧЧ:ММ", profile.getString("bells"), 12) { v -> store.update { it.put("bells", v) }; BellWidget.refresh(this@MainActivity) }
-                    }
-                    else -> {
-                        var provider by remember { mutableStateOf(setting("provider", "gemini")) }
-                        Row { listOf("gemini", "openai").forEach { p -> FilterChip(provider == p, { provider = p; put("provider", p) }, { Text(p) }, Modifier.padding(end = 8.dp)) } }
-                        Field("Адрес API (для openai заканчивается на /v1)", setting("url", "https://generativelanguage.googleapis.com/v1beta")) { put("url", it) }
-                        Field("Модель с поддержкой изображений", setting("model", "")) { put("model", it) }
-                        Field("API-ключ", setting("key", "")) { put("key", it) }
-                        Button({ export.launch("profile.json") }) { Text("Экспортировать профиль") }
-                        Button({ import.launch(arrayOf("*/*")) }) { Text("Импортировать профиль") }
-                        Text("Чтобы виджет на Huawei не замирал: Настройки → Батарея → Запуск приложений → Звонки → управлять вручную, включить все три переключателя. Также отключите оптимизацию батареи.")
-                        OutlinedButton({ startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }) { Text("Открыть настройки приложения") }
                     }
                 }
             }
+        }
+        edit?.let { i ->
+            var text by remember(i) { mutableStateOf(subjects.getOrNull(i).orEmpty()) }
+            AlertDialog(onDismissRequest = { edit = null },
+                title = { Text("Урок ${i + 1}") },
+                text = { OutlinedTextField(text, { text = it.replace("\n", " ") }, label = { Text("Предмет") }, singleLine = true) },
+                confirmButton = { TextButton({
+                    val lines = subjects.toMutableList()
+                    while (lines.size <= i) lines.add("")
+                    lines[i] = text
+                    store.update { it.getJSONObject("days").put("$day", lines.joinToString("\n")) }
+                    edit = null; changed()
+                }) { Text("Сохранить") } },
+                dismissButton = { TextButton({ edit = null }) { Text("Отмена") } })
         }
         draft?.let { d ->
             AlertDialog(onDismissRequest = { draft = null },
