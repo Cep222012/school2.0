@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
                                 Field("API-ключ", setting("key", "")) { put("key", it) }
                                 Button({ export.launch("profile.json") }, Modifier.fillMaxWidth()) { Text("Экспортировать профиль") }
                                 Button({ import.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth()) { Text("Импортировать профиль") }
-                                Text("Для виджета на Huawei: Настройки → Батарея → Запуск приложений → Звонки → управлять вручную, включить всё.")
+                                Text("Для виджета на Huawei: Настройки → Батарея → Запуск приложений → Моя школа → управлять вручную, включить всё.")
                                 OutlinedButton({ startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }, Modifier.fillMaxWidth()) { Text("Настройки приложения") }
                             }
                         }
