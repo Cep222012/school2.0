@@ -39,9 +39,9 @@ class MainActivity : ComponentActivity() {
         val store = Store(this)
         setContent {
             val dark = isSystemInDarkTheme()
-            val colors = if (dark) darkColorScheme(primary = Color(0xFF6FCFC0), onPrimary = Color(0xFF00382F), background = Color(0xFF121A1C), surface = Color(0xFF1A2427), surfaceVariant = Color(0xFF233033), secondaryContainer = Color(0xFF24504A))
-                else lightColorScheme(primary = Color(0xFF2F7F76), background = Color(0xFFF4F7F6), surface = Color.White, surfaceVariant = Color(0xFFE6F1EE), secondaryContainer = Color(0xFFCDE8E2))
-            window.statusBarColor = (if (dark) Color(0xFF1A2427) else Color(0xFF276B63)).toArgb()
+            val colors = if (dark) darkColorScheme(primary = Color(0xFF60CDFF), onPrimary = Color(0xFF003A57), background = Color(0xFF202020), surface = Color(0xFF2B2B2B), surfaceVariant = Color(0xFF383838), secondaryContainer = Color(0xFF004C75))
+                else lightColorScheme(primary = Color(0xFF0078D4), background = Color(0xFFF3F3F3), surface = Color.White, surfaceVariant = Color(0xFFE5E5E5), secondaryContainer = Color(0xFFCCE4F7))
+            window.statusBarColor = (if (dark) Color(0xFF2B2B2B) else Color(0xFF005A9E)).toArgb()
             MaterialTheme(colorScheme = colors) { App(store) }
         }
     }
@@ -105,8 +105,8 @@ class MainActivity : ComponentActivity() {
         val subjects = profile.getJSONObject("days").optString("$day").lines()
         val bells = profile.getString("bells").lines()
         val dark = isSystemInDarkTheme()
-        val bar = if (dark) MaterialTheme.colorScheme.surface else Color(0xFF2F7F76)
-        val avatars = listOf(0xFF4FA89B, 0xFF6C93C7, 0xFF9B86C4, 0xFFD18A8A, 0xFFC9A15A, 0xFF7FAE74)
+        val bar = if (dark) MaterialTheme.colorScheme.surface else Color(0xFF0078D4)
+        val avatars = listOf(0xFF0078D4, 0xFF107C10, 0xFF8764B8, 0xFFD83B01, 0xFF038387, 0xFFC239B3)
 
         Scaffold(
             topBar = {
@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
                                         Column(Modifier.padding(start = 14.dp)) {
                                             Text(name.ifBlank { "Свободно" }, fontWeight = FontWeight.SemiBold,
                                                 color = if (name.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface)
-                                            Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                                            Text(time + profile.optJSONObject("rooms")?.optString("$shownDay-$i").orEmpty().let { if (it.isBlank()) "" else " · каб. $it" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                                         }
                                     }
                                     HorizontalDivider(Modifier.padding(start = 78.dp), thickness = 0.5.dp)
@@ -212,6 +212,7 @@ class MainActivity : ComponentActivity() {
             var onDay by remember { mutableIntStateOf(day) }
             var number by remember { mutableStateOf("1") }
             var name by remember { mutableStateOf("") }
+            var room by remember { mutableStateOf("") }
             var time by remember { mutableStateOf(bells.firstOrNull().orEmpty()) }
             val n = number.toIntOrNull()?.takeIf { it in 1..20 }
             Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -223,6 +224,7 @@ class MainActivity : ComponentActivity() {
                 }
                 OutlinedTextField(number, { number = it; time = bells.getOrNull((it.toIntOrNull() ?: 0) - 1).orEmpty() }, Modifier.fillMaxWidth(), label = { Text("Номер урока") }, singleLine = true)
                 OutlinedTextField(name, { name = it.replace("\n", " ") }, Modifier.fillMaxWidth(), label = { Text("Предмет") }, singleLine = true)
+                OutlinedTextField(room, { room = it }, Modifier.fillMaxWidth(), label = { Text("Кабинет") }, singleLine = true)
                 OutlinedTextField(time, { time = it }, Modifier.fillMaxWidth(), label = { Text("Время, ЧЧ:ММ-ЧЧ:ММ (для всех дней)") }, singleLine = true)
                 val valid = Regex("([01]\\d|2[0-3]):[0-5]\\d-([01]\\d|2[0-3]):[0-5]\\d").matches(time.trim())
                 Button({
@@ -235,6 +237,7 @@ class MainActivity : ComponentActivity() {
                         while (rows.size < n) rows.add("")
                         rows[n - 1] = time.trim()
                         p.put("bells", rows.joinToString("\n"))
+                        p.put("rooms", (p.optJSONObject("rooms") ?: JSONObject()).put("$onDay-${n - 1}", room.trim()))
                     }
                     day = onDay; adding = false; changed()
                 }, Modifier.fillMaxWidth(), enabled = n != null && name.isNotBlank() && valid) { Text("Добавить") }
@@ -242,14 +245,21 @@ class MainActivity : ComponentActivity() {
         }
         edit?.let { i ->
             var text by remember(i) { mutableStateOf(subjects.getOrNull(i).orEmpty()) }
+            var room by remember(i) { mutableStateOf(profile.optJSONObject("rooms")?.optString("$day-$i").orEmpty()) }
             AlertDialog(onDismissRequest = { edit = null },
                 title = { Text("Урок ${i + 1}") },
-                text = { OutlinedTextField(text, { text = it.replace("\n", " ") }, label = { Text("Предмет") }, singleLine = true) },
+                text = { Column {
+                    OutlinedTextField(text, { text = it.replace("\n", " ") }, label = { Text("Предмет") }, singleLine = true)
+                    OutlinedTextField(room, { room = it }, label = { Text("Кабинет") }, singleLine = true)
+                } },
                 confirmButton = { TextButton({
                     val lines = subjects.toMutableList()
                     while (lines.size <= i) lines.add("")
                     lines[i] = text
-                    store.update { it.getJSONObject("days").put("$day", lines.joinToString("\n")) }
+                    store.update {
+                        it.getJSONObject("days").put("$day", lines.joinToString("\n"))
+                        it.put("rooms", (it.optJSONObject("rooms") ?: JSONObject()).put("$day-$i", room.trim()))
+                    }
                     edit = null; changed()
                 }) { Text("Сохранить") } },
                 dismissButton = { TextButton({ edit = null }) { Text("Отмена") } })

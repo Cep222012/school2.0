@@ -28,18 +28,23 @@ class Store(context: Context) {
         add(p)
     }
 
-    fun status(now: LocalDateTime = LocalDateTime.now()): String {
+    data class Lesson(val name: String, val room: String, val start: LocalTime, val end: LocalTime, val ahead: Int)
+
+    /** Незакончившиеся уроки ближайшего учебного дня. */
+    fun upcoming(now: LocalDateTime = LocalDateTime.now()): List<Lesson> {
         val p = active()
-        val subjects = p.getJSONObject("days").optString(now.dayOfWeek.value.toString()).lines()
-        val time = now.toLocalTime().withSecond(0).withNano(0)
-        p.getString("bells").lines().forEachIndexed { i, line ->
-            val subject = subjects.getOrNull(i)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
-            val times = runCatching { line.split("-").map { LocalTime.parse(it.trim()) } }.getOrNull()
-            if (times == null || times.size != 2 || time >= times[1]) return@forEachIndexed
-            val current = time >= times[0]
-            val minutes = Duration.between(time, if (current) times[1] else times[0]).toMinutes()
-            return "${i + 1}. $subject\n" + (if (current) "До конца: " else "Начнётся через: ") + "$minutes мин"
+        val bellRows = p.getString("bells").lines()
+        for (ahead in 0..7) {
+            val day = now.plusDays(ahead.toLong()).dayOfWeek.value
+            val subjects = p.getJSONObject("days").optString("$day").lines()
+            val found = bellRows.mapIndexedNotNull { i, row ->
+                val name = subjects.getOrNull(i)?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                val t = runCatching { row.split("-").map { LocalTime.parse(it.trim()) } }.getOrNull()
+                if (t == null || t.size != 2 || (ahead == 0 && now.toLocalTime() >= t[1])) null
+                else Lesson(name, p.optJSONObject("rooms")?.optString("$day-$i").orEmpty(), t[0], t[1], ahead)
+            }
+            if (found.isNotEmpty()) return found
         }
-        return "Сегодня уроков больше нет"
+        return emptyList()
     }
 }
