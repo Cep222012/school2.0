@@ -16,16 +16,19 @@ class BellWidget : AppWidgetProvider() {
         private fun room(r: String) = if (r.isBlank()) "" else "каб. $r"
 
         private fun fill(c: Context, v: RemoteViews) {
-            val list = Store(c).upcoming()
+            val store = Store(c)
+            val today = java.time.LocalDate.now().dayOfWeek
+            val missing = today.value <= 5 && store.active().getJSONObject("days").optString("${today.value}").isBlank()
+            val list = if (missing) emptyList() else store.upcoming()
             val now = java.time.LocalTime.now().withSecond(0).withNano(0)
             val first = list.firstOrNull()
             val current = first != null && first.ahead == 0 && now >= first.start
             v.setTextViewText(R.id.label, if (current) "СЕЙЧАС" else "СЛЕДУЮЩИЙ УРОК")
-            v.setTextViewText(R.id.name, first?.name ?: "Уроков нет")
+            v.setTextViewText(R.id.name, first?.name ?: if (missing) "Не заполнено" else "Уроков нет")
             v.setTextViewText(R.id.room, room(first?.room.orEmpty()))
             v.setTextViewText(R.id.time, first?.let { "${it.start} – ${it.end}" } ?: "")
             v.setTextViewText(R.id.day, when {
-                first == null -> "Заполните расписание"
+                first == null -> "Добавьте уроки: " + today.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("ru"))
                 first.ahead == 0 -> {
                     val minutes = java.time.Duration.between(now, if (current) first.end else first.start).toMinutes()
                     (if (current) "До конца: " else "Через ") + "$minutes мин"

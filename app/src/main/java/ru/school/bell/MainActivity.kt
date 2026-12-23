@@ -45,7 +45,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = colors) { App(store) }
         }
     }
-    override fun onResume() { super.onResume(); BellWidget.refresh(this) }
+    private val resumed = mutableIntStateOf(0)
+    override fun onResume() { super.onResume(); resumed.intValue++; BellWidget.refresh(this) }
 
     @Composable
     fun Field(label: String, value: String, lines: Int = 1, save: (String) -> Unit) {
@@ -147,6 +148,11 @@ class MainActivity : ComponentActivity() {
         }
 
         var edit by remember { mutableStateOf<Int?>(null) }
+        var clock by remember { mutableStateOf(java.time.LocalTime.now()) }
+        LaunchedEffect(resumed.intValue) {
+            day = LocalDate.now().dayOfWeek.value
+            while (true) { clock = java.time.LocalTime.now(); delay(5000) }
+        }
         var adding by remember { mutableStateOf(false) }
         val profiles = remember(version) { store.all() }
         val profile = remember(version) { store.active() }
@@ -206,9 +212,14 @@ class MainActivity : ComponentActivity() {
                                 FilledTonalButton({ schedulePhoto.launch("image/*") }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), enabled = !busy) {
                                     Text(if (busy) "Распознаю…" else "Расписание по фото")
                                 }
+                                val today = shownDay == LocalDate.now().dayOfWeek.value
+                                val mark = if (!today) -1 else bells.indices.firstOrNull { k ->
+                                    val end = runCatching { java.time.LocalTime.parse(bells[k].split("-")[1].trim()) }.getOrNull()
+                                    !shown.getOrNull(k).isNullOrBlank() && end != null && clock < end
+                                } ?: -1
                                 bells.forEachIndexed { i, time ->
                                     val name = shown.getOrNull(i).orEmpty()
-                                    Row(Modifier.fillMaxWidth().bounce { edit = i }.background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 10.dp),
+                                    Row(Modifier.fillMaxWidth().bounce { edit = i }.background(if (i == mark) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Box(Modifier.size(48.dp).background(Color(avatars[i % avatars.size]), CircleShape), contentAlignment = Alignment.Center) {
                                             Text("${i + 1}", color = Color.White, fontWeight = FontWeight.Bold)
